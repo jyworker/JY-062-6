@@ -19,5 +19,10 @@ public enum MessageType {
     PLAY_INVALID,     // 出牌无效
     GAME_OVER,        // 游戏结束 (将携带更丰富的结算信息)
     CHAT_MESSAGE,     // 聊天消息广播
-    PROMPT            // 通用提示信息
+    PROMPT,           // 通用提示信息
+
+    // 反作弊相关
+    CHEAT_ALERT,      // 作弊嫌疑告警
+    CHEAT_REPORT,     // 检测报告推送
+    ADMIN_COMMAND     // 管理员指令
 }

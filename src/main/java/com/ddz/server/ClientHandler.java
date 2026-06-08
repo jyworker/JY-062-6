@@ -111,6 +111,10 @@ public class ClientHandler implements Runnable {
             case READY:
                 gameRoom.handleReady(player.getId());
                 break;
+            case ADMIN_COMMAND:
+                String adminCmd = msg.a(String.class);
+                gameRoom.handleAdminCommand(adminCmd);
+                break;
             default:
                 // 客户端不应该发送其他类型的消息，在此忽略
                 System.out.println("收到来自 " + player.getId() + " 的未知类型消息: " + msg.getType());

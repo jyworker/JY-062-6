@@ -1,6 +1,8 @@
 package com.ddz.server;
 
 import cn.hutool.core.util.IdUtil;
+import com.ddz.anticheat.AntiCheatEngine;
+import com.ddz.anticheat.DetectionReport;
 import com.ddz.common.Card;
 import com.ddz.common.Message;
 import com.ddz.common.MessageType;
@@ -14,6 +16,7 @@ import java.util.stream.Collectors;
 
 public class GameRoom {
     private static final int NUM_PLAYERS = 3;
+    private final AntiCheatEngine antiCheat = AntiCheatEngine.getInstance();
     private final Map<String, ClientHandler> players = new ConcurrentHashMap<>();
     private final List<String> playerIds = new ArrayList<>();
 
@@ -53,6 +56,8 @@ public class GameRoom {
         }
 
         System.out.println("玩家 " + player.getName() + "(" + playerId + ") 加入房间. 当前人数: " + players.size());
+
+        antiCheat.registerPlayer(playerId, player.getName());
 
         Map<String, String> playerNames = getPlayerNamesMap();
         Map<String, Object> payload = new HashMap<>();
@@ -153,6 +158,8 @@ public class GameRoom {
     public synchronized void handleBid(String playerId, int bid) {
         if (gameState != GameState.BIDDING || !playerId.equals(playerIds.get(currentPlayerIndex))) return;
 
+        antiCheat.recordBidAction(playerId, bid, players.get(playerId).getHand());
+
         String playerName = getPlayerNamesMap().get(playerId);
         if (bid > baseBid && bid <= 3) {
             baseBid = bid;
@@ -202,6 +209,8 @@ public class GameRoom {
             players.get(playerId).sendMessage(new Message(MessageType.PLAY_INVALID, "还没轮到你出牌！"));
             return;
         }
+
+        antiCheat.recordPlayAction(playerId);
         if (cards == null || cards.isEmpty()) {
             players.get(playerId).sendMessage(new Message(MessageType.PLAY_INVALID, "出牌不能为空！"));
             return;
@@ -323,6 +332,10 @@ public class GameRoom {
             } else {
                 p.addScore(isLandlordWinner ? -finalScore : finalScore);
             }
+
+            boolean won = (isLandlordWinner && p.isLandlord()) || (!isLandlordWinner && !p.isLandlord());
+            int change = p.isLandlord() ? (isLandlordWinner ? finalScore * 2 : -finalScore * 2) : (isLandlordWinner ? -finalScore : finalScore);
+            antiCheat.recordGameOutcome(pid, won, p.isLandlord(), change);
         }
 
         Map<String, Object> payload = new HashMap<>();
@@ -347,6 +360,8 @@ public class GameRoom {
             players.get(playerId).sendMessage(new Message(MessageType.PLAY_INVALID, "你是第一个出牌或刚接了牌，不能PASS。"));
             return;
         }
+
+        antiCheat.recordPassAction(playerId);
 
         passCount++;
         String playerName = getPlayerNamesMap().get(playerId);
@@ -429,5 +444,66 @@ public class GameRoom {
     private String formatCardsForPrompt(List<Card> cards) {
         if (cards == null || cards.isEmpty()) return "";
         return cards.stream().map(Card::getDisplay).map(String::valueOf).collect(Collectors.joining(" "));
+    }
+
+    public AntiCheatEngine getAntiCheat() {
+        return antiCheat;
+    }
+
+    public void handleAdminCommand(String command) {
+        String[] parts = command.split("\\s+", 3);
+        String action = parts[0].toLowerCase();
+
+        switch (action) {
+            case "flagged":
+                antiCheat.printAllFlaggedSummary();
+                break;
+            case "report":
+                if (parts.length >= 2) {
+                    String targetId = parts[1];
+                    DetectionReport report = antiCheat.runFullAnalysis(targetId);
+                    if (report != null) {
+                        System.out.println(report.formatReport());
+                    } else {
+                        System.out.println("[AntiCheat] 未找到玩家 " + targetId + " 的行为记录");
+                    }
+                } else {
+                    System.out.println("用法: report <玩家ID>");
+                }
+                break;
+            case "whitelist":
+                if (parts.length >= 2) {
+                    String subCmd = parts[1];
+                    if ("add".equals(subCmd) && parts.length >= 3) {
+                        antiCheat.addToWhitelist(parts[2]);
+                    } else if ("remove".equals(subCmd) && parts.length >= 3) {
+                        antiCheat.removeFromWhitelist(parts[2]);
+                    } else if ("list".equals(subCmd)) {
+                        System.out.println("[AntiCheat] 白名单: " + antiCheat.getWhitelist());
+                    } else {
+                        System.out.println("用法: whitelist add|remove|list <玩家ID>");
+                    }
+                }
+                break;
+            case "review":
+                if (parts.length >= 3) {
+                    String targetId = parts[1];
+                    String decision = parts[2];
+                    DetectionReport.ReviewStatus status;
+                    switch (decision.toLowerCase()) {
+                        case "approve": status = DetectionReport.ReviewStatus.APPROVED; break;
+                        case "reject": status = DetectionReport.ReviewStatus.REJECTED; break;
+                        case "whitelist": status = DetectionReport.ReviewStatus.WHITELISTED; break;
+                        default: status = DetectionReport.ReviewStatus.PENDING; break;
+                    }
+                    antiCheat.reviewReport(targetId, "admin", status, "人工复核");
+                } else {
+                    System.out.println("用法: review <玩家ID> approve|reject|whitelist");
+                }
+                break;
+            default:
+                System.out.println("可用管理员命令: flagged, report, whitelist, review");
+                break;
+        }
     }
 }
